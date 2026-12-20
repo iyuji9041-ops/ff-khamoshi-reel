@@ -1,0 +1,636 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=1080, height=1920, initial-scale=1.0" />
+  <title>Khamoshi — Free Fire 2.5D Storytelling (9:16)</title>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Poppins:wght@500;600;700;800;900&family=Playfair+Display:ital,wght@0,700;1,600&display=swap');
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 1080px;
+      height: 1920px;
+      overflow: hidden;
+      background: #0a0f1c;
+      font-family: "Poppins", "Noto Sans", sans-serif;
+    }
+
+    #webgl {
+      position: absolute;
+      inset: 0;
+      width: 1080px;
+      height: 1920px;
+      display: block;
+    }
+
+    /* Cinematic vignette + moody cool/warm grade */
+    #vignette {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background:
+        radial-gradient(ellipse 88% 82% at 50% 48%, rgba(0,0,0,0) 46%, rgba(4,7,14,0.68) 100%),
+        linear-gradient(180deg, rgba(6,10,20,0.42) 0%, rgba(0,0,0,0) 20%, rgba(0,0,0,0) 68%, rgba(4,7,14,0.74) 100%);
+    }
+
+    #grain {
+      position: absolute;
+      inset: 0;
+      width: 1080px;
+      height: 1920px;
+      pointer-events: none;
+      opacity: 0.06;
+      mix-blend-mode: overlay;
+    }
+
+    #top-tag {
+      position: absolute;
+      top: 86px;
+      left: 0;
+      right: 0;
+      text-align: center;
+      font-size: 22px;
+      font-weight: 600;
+      letter-spacing: 0.34em;
+      text-transform: uppercase;
+      color: rgba(255, 240, 214, 0.72);
+      text-shadow: 0 2px 16px rgba(0,0,0,0.85);
+      pointer-events: none;
+    }
+
+    /* Storytelling subtitles (Hinglish, clean Reels safe zone) */
+    #subtitle-wrap {
+      position: absolute;
+      left: 62px;
+      right: 62px;
+      bottom: 240px;
+      display: flex;
+      justify-content: center;
+      pointer-events: none;
+    }
+
+    #subtitle-box {
+      max-width: 940px;
+      padding: 20px 32px;
+      border-radius: 18px;
+      background: rgba(7, 11, 20, 0.62);
+      border: 1px solid rgba(255, 215, 160, 0.24);
+      box-shadow: 0 18px 50px rgba(0,0,0,0.58);
+      text-align: center;
+      color: #f8f4ee;
+      font-size: 38px;
+      font-weight: 600;
+      line-height: 1.42;
+      text-shadow: 0 2px 14px rgba(0,0,0,0.9);
+      opacity: 0;
+      transform: translateY(18px);
+    }
+
+    #subtitle-box .red {
+      color: #ff4252;
+      font-weight: 800;
+    }
+    #subtitle-box .gold {
+      color: #ffc864;
+      font-weight: 700;
+    }
+    #subtitle-box .italic {
+      font-family: "Playfair Display", Georgia, serif;
+      font-style: italic;
+      color: #ffd58b;
+    }
+
+    #progress-track {
+      position: absolute;
+      left: 120px;
+      right: 120px;
+      bottom: 142px;
+      height: 3px;
+      background: rgba(255,255,255,0.14);
+      border-radius: 4px;
+      overflow: hidden;
+      pointer-events: none;
+    }
+    #progress-fill {
+      width: 0%;
+      height: 100%;
+      background: linear-gradient(90deg, #ff4252, #ffc864);
+    }
+
+    #fade-out {
+      position: absolute;
+      inset: 0;
+      background: #050810;
+      opacity: 0;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="webgl"></canvas>
+  <div id="vignette"></div>
+  <canvas id="grain" width="270" height="480"></canvas>
+  <div id="top-tag">FREE FIRE • STORY</div>
+  <div id="subtitle-wrap">
+    <div id="subtitle-box"></div>
+  </div>
+  <div id="progress-track"><div id="progress-fill"></div></div>
+  <div id="fade-out"></div>
+
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "/node_modules/three/build/three.module.js"
+    }
+  }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+
+    const WIDTH = 1080;
+    const HEIGHT = 1920;
+    const DURATION = 26.0;
+
+    window.__VIDEO_DURATION = DURATION;
+    window.__VIDEO_FPS = 30;
+    window.__READY = false;
+
+    // --- Math & Hancybox-style Cubic Bezier + Cyclic Easing ---
+    const clamp = (v, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, v));
+    const lerp = (a, b, t) => a + (b - a) * t;
+    const smoothstep = (e0, e1, x) => {
+      const t = clamp((x - e0) / (e1 - e0));
+      return t * t * (3 - 2 * t);
+    };
+    const easeOutCubic = (t) => 1 - Math.pow(1 - clamp(t), 3);
+    const easeInOutCubic = (t) => {
+      const x = clamp(t);
+      return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+    };
+
+    // Classic Alight Motion Cubic Bezier cyclic wave (soft ease in/out bobbing!)
+    function cyclicBezierWave(t, period, phase = 0) {
+      const u = ((t / period) + phase) % 1;
+      const tri = u < 0.5 ? u * 2 : (1 - u) * 2;
+      const curved = tri * tri * (3 - 2 * tri); // cubic bezier S-curve
+      return curved * 2 - 1; // [-1 .. +1]
+    }
+
+    // --- Story Beats (26s exact, including requested 2-second pause!) ---
+    const BEATS = [
+      { start: 0.0,  end: 4.0,  title: 'AKELA',     sub: 'Pata hai, insaan sabse zyada<br>kab <span class="red">akela</span> hota hai?' },
+      { start: 4.0,  end: 6.0,  title: '',          sub: '' }, // exact 2-second silent emotional pause!
+      { start: 6.0,  end: 9.6,  title: 'KAHNE KO',  sub: 'Jab uske paas kehne ke liye<br><span class="gold">bahut kuch</span> hota hai…' },
+      { start: 9.6,  end: 13.0, title: 'KOI NAHI',  sub: '…lekin sunne wala <span class="red">koi nahi</span>.' },
+      { start: 13.0, end: 18.6, title: 'KHAMOSHI',  sub: 'Isliye kabhi-kabhi <span class="italic">khamoshi</span><br>kamzori nahi hoti…' },
+      { start: 18.6, end: 26.0, title: 'EK SAMAJH', sub: '…bas insaan ne samjha diya hota hai khud ko<br>ki <span class="gold">har baat samjhana</span> zaroori nahi.' },
+    ];
+
+    const canvas = document.getElementById('webgl');
+    const renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      alpha: false,
+      preserveDrawingBuffer: true,
+      powerPreference: 'high-performance',
+    });
+    renderer.setSize(WIDTH, HEIGHT, false);
+    renderer.setPixelRatio(1);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.04;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#0a0f1c');
+
+    const camera = new THREE.PerspectiveCamera(40, WIDTH / HEIGHT, 0.1, 100);
+    camera.position.set(0, 0, 5.2);
+
+    // Coordinate converter: exact 1125x2000 image plane covering world height H at z=0
+    const WORLD_H = 3.85;
+    const WORLD_W = WORLD_H * (1125 / 2000); // exact 9:16 = 2.1656
+
+    function pxToWorld(px, py, cw, ch) {
+      return {
+        x: (px / cw - 0.5) * WORLD_W,
+        y: (0.5 - py / ch) * WORLD_H,
+      };
+    }
+
+    function makeTitleTexture(text) {
+      const c = document.createElement('canvas');
+      c.width = 1600;
+      c.height = 460;
+      const ctx = c.getContext('2d');
+      ctx.clearRect(0, 0, c.width, c.height);
+      if (!text) {
+        const t = new THREE.CanvasTexture(c);
+        t.colorSpace = THREE.SRGBColorSpace;
+        return t;
+      }
+      ctx.font = '900 205px "Poppins", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.shadowColor = 'rgba(255, 58, 76, 0.55)';
+      ctx.shadowBlur = 46;
+      ctx.fillStyle = 'rgba(255, 245, 232, 0.94)';
+      ctx.fillText(text, c.width / 2, c.height / 2, 1480);
+
+      // Subtle crimson bottom line
+      ctx.shadowBlur = 18;
+      ctx.fillStyle = 'rgba(255, 66, 82, 0.85)';
+      ctx.fillRect(c.width / 2 - 190, c.height / 2 + 125, 380, 7);
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.minFilter = THREE.LinearFilter;
+      tex.needsUpdate = true;
+      return tex;
+    }
+
+    function makeGlowSpriteTex(r, g, b) {
+      const c = document.createElement('canvas');
+      c.width = 128; c.height = 128;
+      const ctx = c.getContext('2d');
+      const grad = ctx.createRadialGradient(64, 64, 0, 64, 64, 62);
+      grad.addColorStop(0.0, `rgba(${r},${g},${b},1.0)`);
+      grad.addColorStop(0.28, `rgba(${r},${g},${b},0.65)`);
+      grad.addColorStop(0.62, `rgba(${r},${g},${b},0.16)`);
+      grad.addColorStop(1.0, `rgba(${r},${g},${b},0.0)`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 128, 128);
+      return new THREE.CanvasTexture(c);
+    }
+
+    const loader = new THREE.TextureLoader();
+    const loadTex = (url) => new Promise((resolve, reject) => {
+      loader.load(url, (t) => {
+        t.colorSpace = THREE.SRGBColorSpace;
+        t.anisotropy = 4;
+        resolve(t);
+      }, undefined, reject);
+    });
+
+    async function init() {
+      try { await document.fonts.ready; } catch (_) {}
+
+      const rigs = await fetch('./assets/rigs.json').then((r) => r.json());
+      const [
+        dayTex, nightTex, tableTex,
+        heroBodyTex, heroHeadTex,
+        friendBodyTex, friendHeadTex,
+      ] = await Promise.all([
+        loadTex('./assets/bg_day.jpg'),
+        loadTex('./assets/bg_night.jpg'),
+        loadTex('./assets/table_chairs.png'),
+        loadTex('./assets/ff_hero_body.png'),
+        loadTex('./assets/ff_hero_head.png'),
+        loadTex('./assets/friend_body.png'),
+        loadTex('./assets/friend_head.png'),
+      ]);
+
+      // 1. Oversized background plates at Z = -3.8 for rich 2.5D parallax (exact aspect!)
+      const bgScale = 2.02; // matches frustum at z=-3.8 with push/pan margin
+      const bgDayMat = new THREE.MeshBasicMaterial({ map: dayTex });
+      const bgDay = new THREE.Mesh(new THREE.PlaneGeometry(WORLD_W * bgScale, WORLD_H * bgScale), bgDayMat);
+      bgDay.position.set(0, 0, -3.8);
+      scene.add(bgDay);
+
+      const bgNightMat = new THREE.MeshBasicMaterial({ map: nightTex, transparent: true, opacity: 0.0 });
+      const bgNight = new THREE.Mesh(new THREE.PlaneGeometry(WORLD_W * bgScale, WORLD_H * bgScale), bgNightMat);
+      bgNight.position.set(0, 0, -3.75);
+      scene.add(bgNight);
+
+      // 2. Warm Streetlamp & Café String Light Glows (attached to background depth Z = -3.5)
+      const warmGlowTex = makeGlowSpriteTex(255, 206, 118);
+      const lampMat = new THREE.MeshBasicMaterial({
+        map: warmGlowTex, transparent: true, opacity: 0.0,
+        blending: THREE.AdditiveBlending, depthWrite: false,
+      });
+      const lampGlow = new THREE.Mesh(new THREE.PlaneGeometry(1.45, 1.45), lampMat);
+      lampGlow.position.set(-1.55, 2.28, -3.55);
+      scene.add(lampGlow);
+
+      const stringBulbs = [];
+      const bulbCoords = [
+        [0.42, 0.28], [0.52, 0.295], [0.62, 0.305], [0.72, 0.305], [0.82, 0.295], [0.91, 0.275],
+      ];
+      for (const [bx, by] of bulbCoords) {
+        const bm = new THREE.MeshBasicMaterial({
+          map: warmGlowTex, transparent: true, opacity: 0.0,
+          blending: THREE.AdditiveBlending, depthWrite: false,
+        });
+        const m = new THREE.Mesh(new THREE.PlaneGeometry(0.32, 0.32), bm);
+        m.position.set((bx - 0.5) * WORLD_W * bgScale, (0.5 - by) * WORLD_H * bgScale, -3.52);
+        scene.add(m);
+        stringBulbs.push(bm);
+      }
+
+      // 3. Behind-Character Storytelling Display Title (Z = -1.65)
+      const titleTextures = BEATS.map((b) => makeTitleTexture(b.title));
+      const titleMat = new THREE.MeshBasicMaterial({
+        map: titleTextures[0], transparent: true, opacity: 0.9, depthWrite: false,
+      });
+      const titleMesh = new THREE.Mesh(new THREE.PlaneGeometry(2.55, 0.74), titleMat);
+      titleMesh.position.set(0, 1.05, -1.65);
+      scene.add(titleMesh);
+
+      // 4. Table & Bistro Chairs (Z = -0.35)
+      const tableMat = new THREE.MeshBasicMaterial({ map: tableTex, transparent: true, depthWrite: false });
+      const tableMesh = new THREE.Mesh(new THREE.PlaneGeometry(WORLD_W, WORLD_H), tableMat);
+      tableMesh.position.set(0, 0, -0.35);
+      scene.add(tableMesh);
+
+      // Helper: build an animated character rig (body breathing + Hancybox neck-pivot head!)
+      function buildRig(bodyTex, headTex, rig, zPos) {
+        const group = new THREE.Group();
+        group.position.set(0, 0, zPos);
+
+        const bodyMat = new THREE.MeshBasicMaterial({ map: bodyTex, transparent: true, depthWrite: false });
+        const bodyMesh = new THREE.Mesh(new THREE.PlaneGeometry(WORLD_W, WORLD_H), bodyMat);
+        group.add(bodyMesh);
+
+        // Head pivot group positioned at EXACT neck anchor coordinates!
+        const pivotWorld = pxToWorld(rig.neckPivotPx[0], rig.neckPivotPx[1], rig.canvasW, rig.canvasH);
+        const headPivot = new THREE.Group();
+        headPivot.position.set(pivotWorld.x, pivotWorld.y, 0.01);
+
+        const [hx0, hy0, hx1, hy1] = rig.headBox;
+        const hw = ((hx1 - hx0) / rig.canvasW) * WORLD_W;
+        const hh = ((hy1 - hy0) / rig.canvasH) * WORLD_H;
+        const hCenter = pxToWorld((hx0 + hx1) / 2, (hy0 + hy1) / 2, rig.canvasW, rig.canvasH);
+
+        const headMat = new THREE.MeshBasicMaterial({ map: headTex, transparent: true, depthWrite: false });
+        const headMesh = new THREE.Mesh(new THREE.PlaneGeometry(hw, hh), headMat);
+        headMesh.position.set(hCenter.x - pivotWorld.x, hCenter.y - pivotWorld.y, 0);
+        headPivot.add(headMesh);
+        group.add(headPivot);
+
+        scene.add(group);
+        return { group, bodyMesh, bodyMat, headPivot, headMesh, headMat, basePivotY: pivotWorld.y };
+      }
+
+      // 5. Friend (memory / talking silhouette on LEFT chair, Z = -0.14)
+      const friendRig = buildRig(friendBodyTex, friendHeadTex, rigs.friend, -0.14);
+
+      // 6. Free Fire Hero (main character on RIGHT chair, Z = +0.06)
+      const heroRig = buildRig(heroBodyTex, heroHeadTex, rigs.ff_hero, 0.06);
+
+      // 7. Coffee Steam Wisps rising from both cups!
+      const steamTex = makeGlowSpriteTex(240, 238, 232);
+      const steamPuffs = [];
+      for (let i = 0; i < 14; i++) {
+        const sm = new THREE.MeshBasicMaterial({
+          map: steamTex, transparent: true, opacity: 0.0,
+          depthWrite: false, blending: THREE.NormalBlending,
+        });
+        const puff = new THREE.Mesh(new THREE.PlaneGeometry(0.14, 0.14), sm);
+        const cupX = i % 2 === 0 ? -0.40 : -0.15; // exact coordinates over both white coffee cups
+        steamPuffs.push({ mesh: puff, mat: sm, baseX: cupX, seed: i * 0.73 });
+        scene.add(puff);
+      }
+
+      // 8. Soft floating bokeh / dust particles in 3D space
+      const dustCount = 95;
+      const dustPos = new Float32Array(dustCount * 3);
+      const dustBaseX = new Float32Array(dustCount);
+      const dustBaseY = new Float32Array(dustCount);
+      const dustSeeds = new Float32Array(dustCount);
+      for (let i = 0; i < dustCount; i++) {
+        const rx = Math.sin(i * 12.9898) * 43758.5453;
+        const ry = Math.sin(i * 78.233) * 19341.1234;
+        const rz = Math.sin(i * 39.425) * 65123.7891;
+        const fx = rx - Math.floor(rx);
+        const fy = ry - Math.floor(ry);
+        const fz = rz - Math.floor(rz);
+        dustBaseX[i] = (fx - 0.5) * 4.4;
+        dustBaseY[i] = (fy - 0.5) * 5.2;
+        dustPos[i * 3] = dustBaseX[i];
+        dustPos[i * 3 + 1] = dustBaseY[i];
+        dustPos[i * 3 + 2] = -2.4 + fz * 3.4;
+        dustSeeds[i] = fz * 6.283;
+      }
+      const dustGeo = new THREE.BufferGeometry();
+      dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
+      const dustMat = new THREE.PointsMaterial({
+        size: 0.065,
+        map: warmGlowTex,
+        transparent: true,
+        opacity: 0.45,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const dustPoints = new THREE.Points(dustGeo, dustMat);
+      scene.add(dustPoints);
+
+      // Film grain
+      const grainCanvas = document.getElementById('grain');
+      const grainCtx = grainCanvas.getContext('2d');
+      const grainData = grainCtx.createImageData(grainCanvas.width, grainCanvas.height);
+      function renderGrain(frameIdx) {
+        const d = grainData.data;
+        let seed = (frameIdx * 2654435761) >>> 0;
+        for (let i = 0; i < d.length; i += 4) {
+          seed = (seed * 1664525 + 1013904223) >>> 0;
+          const v = (seed >>> 24) & 255;
+          d[i] = d[i + 1] = d[i + 2] = v;
+          d[i + 3] = 255;
+        }
+        grainCtx.putImageData(grainData, 0, 0);
+      }
+
+      const subBox = document.getElementById('subtitle-box');
+      const progressFill = document.getElementById('progress-fill');
+      const fadeOut = document.getElementById('fade-out');
+      let currentBeatIdx = -1;
+
+      function updateCamera(t) {
+        let cx = 0, cy = 0.08, cz = 5.18;
+        let lx = 0, ly = -0.04, lz = 0;
+
+        if (t < 4.0) {
+          // Beat 1: Composed wide daylight café -> slow push-in toward lonely hero
+          const k = easeInOutCubic(t / 4.0);
+          cx = lerp(0.0, 0.08, k);
+          cy = lerp(0.08, 0.02, k);
+          cz = lerp(5.15, 4.45, k);
+          lx = lerp(0.0, 0.14, k);
+          ly = lerp(-0.04, -0.08, k);
+        } else if (t < 6.0) {
+          // 2-second silent pause: gentle hold as dusk falls
+          const k = easeInOutCubic((t - 4.0) / 2.0);
+          cx = lerp(0.08, 0.04, k);
+          cy = lerp(0.02, 0.0, k);
+          cz = lerp(4.45, 4.65, k);
+          lx = lerp(0.14, 0.0, k);
+          ly = -0.08;
+        } else if (t < 9.6) {
+          // Beat 3A: Memory duo! Smooth truck showing friend talking -> hero listening
+          const k = easeInOutCubic((t - 6.0) / 3.6);
+          cx = lerp(-0.24, 0.14, k);
+          cy = lerp(0.02, 0.0, k);
+          cz = lerp(4.65, 4.42, k);
+          lx = lerp(-0.10, 0.04, k);
+          ly = -0.08;
+        } else if (t < 13.0) {
+          // Beat 3B: Friend dissolves! Gentle pull-back revealing EMPTY chair
+          const k = easeInOutCubic((t - 9.6) / 3.4);
+          cx = lerp(0.14, 0.0, k);
+          cy = lerp(0.0, 0.04, k);
+          cz = lerp(4.42, 4.88, k);
+          lx = lerp(0.04, 0.06, k);
+          ly = lerp(-0.08, -0.05, k);
+        } else if (t < 18.6) {
+          // Beat 4: Emotional dolly push-in on hero's face & animated head!
+          const k = easeInOutCubic((t - 13.0) / 5.6);
+          cx = lerp(0.0, 0.24, k);
+          cy = lerp(0.04, 0.10, k);
+          cz = lerp(4.88, 3.25, k);
+          lx = lerp(0.06, 0.28, k);
+          ly = lerp(-0.05, 0.06, k);
+        } else {
+          // Beat 5: Calm pull-back resolution showing full quiet night café
+          const k = easeInOutCubic((t - 18.6) / 7.4);
+          cx = lerp(0.24, 0.0, k);
+          cy = lerp(0.10, 0.04, k);
+          cz = lerp(3.25, 5.12, k);
+          lx = lerp(0.28, 0.0, k);
+          ly = lerp(0.06, -0.04, k);
+        }
+
+        // Subtle organic handheld breath
+        cx += Math.sin(t * 0.55) * 0.022;
+        cy += Math.cos(t * 0.42) * 0.016;
+
+        camera.position.set(cx, cy, cz);
+        camera.lookAt(lx, ly, lz);
+      }
+
+      window.__setTime = (tRaw) => {
+        const t = clamp(tRaw, 0, DURATION);
+        const frameIdx = Math.round(t * 30);
+
+        updateCamera(t);
+
+        // Day -> Dusk -> Night smooth transition (starts gently during pause 4s..9s)
+        const nightFactor = smoothstep(3.6, 8.8, t);
+        bgNightMat.opacity = nightFactor;
+        lampMat.opacity = nightFactor * (0.78 + Math.sin(t * 2.4) * 0.06);
+        stringBulbs.forEach((bm, idx) => {
+          bm.opacity = nightFactor * (0.62 + Math.sin(t * 2.0 + idx * 0.9) * 0.08);
+        });
+
+        // Match character & table color mood to Day -> Night lighting!
+        const charTintR = lerp(1.0, 0.84, nightFactor);
+        const charTintG = lerp(0.99, 0.80, nightFactor);
+        const charTintB = lerp(0.96, 0.90, nightFactor);
+        tableMat.color.setRGB(charTintR, charTintG, charTintB);
+        heroRig.bodyMat.color.setRGB(charTintR, charTintG, charTintB);
+        heroRig.headMat.color.setRGB(charTintR, charTintG, charTintB);
+
+        // --- Hancybox Cubic Bezier + Cyclic HEAD & BREATHING ANIMATION ---
+        // Free Fire Hero: subtle chest breathing + emotional head tilt/nod
+        const heroBreath = cyclicBezierWave(t, 4.2, 0.0);
+        heroRig.bodyMesh.position.y = heroBreath * 0.008;
+        heroRig.bodyMesh.scale.y = 1.0 + heroBreath * 0.005;
+
+        const heroNodWave = cyclicBezierWave(t, 3.6, 0.15);
+        const heroSadLook = smoothstep(9.5, 13.5, t) * (1.0 - smoothstep(19.0, 23.5, t) * 0.45);
+        // Subtle head tilt forward/down when alone!
+        heroRig.headPivot.rotation.z = -0.022 * heroNodWave - heroSadLook * 0.075;
+        heroRig.headPivot.position.y = heroRig.basePivotY + heroBreath * 0.012 - heroSadLook * 0.014;
+
+        // Friend Memory Cutout: fades in during pause (4.6s), talks actively (5.8s-9.4s), dissolves away (9.6s-11.2s!)
+        const frIn = smoothstep(4.6, 6.2, t);
+        const frOut = 1.0 - smoothstep(9.6, 11.4, t);
+        const frOp = frIn * frOut * 0.88;
+        friendRig.bodyMat.opacity = frOp;
+        friendRig.headMat.opacity = frOp;
+        // Slight nostalgic cool-sepia memory tint on friend
+        friendRig.bodyMat.color.setRGB(lerp(0.82, 0.92, frIn), lerp(0.80, 0.86, frIn), lerp(0.95, 0.98, frIn));
+        friendRig.headMat.color.setRGB(lerp(0.82, 0.92, frIn), lerp(0.80, 0.86, frIn), lerp(0.95, 0.98, frIn));
+
+        // Friend active talking Hancybox head bob & hand/torso rhythm!
+        const frTalkWave = cyclicBezierWave(t, 1.35, 0.0);
+        const frBreath = cyclicBezierWave(t, 2.8, 0.3);
+        friendRig.bodyMesh.position.y = frBreath * 0.010;
+        friendRig.bodyMesh.rotation.z = frTalkWave * 0.008;
+        friendRig.headPivot.rotation.z = frTalkWave * 0.068; // expressive animated head talk!
+        friendRig.headPivot.position.y = friendRig.basePivotY + frBreath * 0.010 + Math.abs(frTalkWave) * 0.008;
+
+        // Rising coffee steam wisps
+        for (const puff of steamPuffs) {
+          const cycle = ((t * 0.28) + puff.seed) % 1;
+          puff.mesh.position.set(
+            puff.baseX + Math.sin(cycle * 6.28 + puff.seed) * 0.04,
+            -0.44 + cycle * 0.52,
+            0.02
+          );
+          puff.mesh.scale.setScalar(0.65 + cycle * 1.45);
+          puff.mat.opacity = Math.sin(cycle * Math.PI) * lerp(0.14, 0.26, nightFactor);
+        }
+
+        // Floating bokeh dust
+        const posAttr = dustGeo.getAttribute('position');
+        for (let i = 0; i < dustCount; i++) {
+          let y = dustBaseY[i] + t * 0.08;
+          y = ((y + 2.6) % 5.2) - 2.6;
+          const x = dustBaseX[i] + Math.sin(t * 0.45 + dustSeeds[i]) * 0.08;
+          posAttr.setXY(i, x, y);
+        }
+        posAttr.needsUpdate = true;
+        dustMat.opacity = lerp(0.24, 0.58, nightFactor);
+
+        // Beat typography & subtitles
+        let beatIdx = BEATS.findIndex((b) => t >= b.start && t < b.end);
+        if (beatIdx === -1) beatIdx = BEATS.length - 1;
+        const beat = BEATS[beatIdx];
+        const bt = t - beat.start;
+        const bd = beat.end - beat.start;
+
+        if (beatIdx !== currentBeatIdx) {
+          currentBeatIdx = beatIdx;
+          titleMat.map = titleTextures[beatIdx];
+          titleMat.needsUpdate = true;
+          subBox.innerHTML = beat.sub;
+        }
+
+        const isFrame0 = t < 0.08;
+        if (!beat.title) {
+          titleMat.opacity = 0;
+        } else {
+          const tIn = isFrame0 ? 1.0 : easeOutCubic(clamp(bt / 0.55));
+          const tOut = beatIdx === BEATS.length - 1 ? 1.0 : (1.0 - smoothstep(bd - 0.35, bd, bt));
+          titleMat.opacity = tIn * tOut * 0.88;
+          titleMesh.position.y = isFrame0 ? 0.96 : lerp(0.84, 0.96, tIn);
+        }
+
+        if (!beat.sub) {
+          subBox.style.opacity = '0';
+        } else {
+          const sIn = isFrame0 ? 1.0 : easeOutCubic(clamp(bt / 0.42));
+          const sOut = beatIdx === BEATS.length - 1 ? 1.0 : (1.0 - smoothstep(bd - 0.28, bd, bt));
+          subBox.style.opacity = String(sIn * sOut);
+          subBox.style.transform = `translateY(${lerp(18, 0, sIn)}px)`;
+        }
+
+        progressFill.style.width = `${(t / DURATION) * 100}%`;
+        fadeOut.style.opacity = String(smoothstep(DURATION - 1.0, DURATION - 0.08, t));
+
+        renderGrain(frameIdx);
+        renderer.render(scene, camera);
+      };
+
+      window.__setTime(0);
+      window.__READY = true;
+    }
+
+    init().catch((err) => {
+      console.error('INIT_ERROR', err);
+      window.__INIT_ERROR = String(err);
+    });
+  </script>
+</body>
+</html>
